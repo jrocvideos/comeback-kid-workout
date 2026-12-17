@@ -38,7 +38,35 @@ $('#workoutForm').addEventListener('submit',e=>{e.preventDefault();const w=Objec
 $('#weightForm').addEventListener('submit',e=>{e.preventDefault();const weight=num($('#weightInput').value);if(weight<=0)return;data.weighIns.push({id:id(),date:today(),weight});data.profile.currentWeight=weight;$('#weightInput').value='';save();notify('Weigh-in saved.')});$('#waistForm').addEventListener('submit',e=>{e.preventDefault();const waist=num($('#waistInput').value);if(waist<=0)return;data.measurements.push({id:id(),date:today(),waist});$('#waistInput').value='';save();notify('Waist measurement saved.')});
 function populateGoals(){const f=$('#goalForm');for(const [k,v] of Object.entries({...data.profile,...data.settings})){if(f.elements[k])f.elements[k].value=v}}
 populateGoals();$('#goalForm').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.currentTarget);for(const k of ['currentWeight','targetWeight','bodyFat','targetBodyFat'])data.profile[k]=num(f.get(k));data.profile.targetDate=f.get('targetDate');data.profile.goal=f.get('goal');for(const k of ['calorieTarget','maintenance','proteinTarget','carbTarget','fatTarget'])data.settings[k]=num(f.get(k));save();notify('Goals and nutrition targets updated.')});
-async function lookup(code){code=String(code||'').trim();if(!code){notify('Enter a barcode number first.');return}$('#lookupBtn').disabled=true;$('#lookupBtn').textContent='Looking up…';try{const res=await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=product_name,brands,nutriments,serving_size`);if(!res.ok)throw Error('The food database could not be reached.');const j=await res.json(),p=j.product;if(j.status!==1||!p)throw Error('No product found. Enter the nutrition label manually.');const n=p.nutriments||{},form=$('#foodForm');form.elements.name.value=[p.product_name,p.brands].filter(Boolean).join(' · ');form.elements.amount.value=100;form.elements.unit.value='g';form.elements.calories.value=Math.round(n['energy-kcal_100g']||n['energy-kcal_value']||0);form.elements.protein.value=n.proteins_100g||0;form.elements.carbs.value=n.carbohydrates_100g||0;form.elements.fat.value=n.fat_100g||0;form.elements.fiber.value=n.fiber_100g||0;openDialog('#foodDialog');notify('Product loaded. Values are per 100 g. Change the amount to the quantity eaten and verify the package label.')}catch(err){notify(err.message)}finally{$('#lookupBtn').disabled=false;$('#lookupBtn').textContent='Look up'}}
+async function lookup(code){
+ code=String(code||'').trim();
+ if(!code){notify('Enter a barcode number first.');return}
+ $('#lookupBtn').disabled=true;$('#lookupBtn').textContent='Looking up…';
+ try{
+  const res=await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=product_name,brands,nutriments,serving_size`);
+  if(!res.ok)throw Error('The food database could not be reached.');
+  const j=await res.json(),p=j.product;
+  if(j.status!==1||!p)throw Error('No product found. Enter the nutrition label manually.');
+  const n=p.nutriments||{},form=$('#foodForm');
+  const read=(key)=>{const v=n[key];if(v===undefined||v===null||v===''||!Number.isFinite(Number(v)))return null;return Number(v)};
+  let kcal=read('energy-kcal_100g');
+  if(kcal===null){const kj=read('energy-kj_100g');if(kj!==null)kcal=kj/4.184;}
+  const values={
+   calories:kcal,
+   protein:read('proteins_100g'),
+   carbs:read('carbohydrates_100g'),
+   fat:read('fat_100g'),
+   fiber:read('fiber_100g')??read('fibers_100g')
+  };
+  const missing=Object.entries(values).filter(([,v])=>v===null).map(([k])=>({calories:'calories',protein:'protein',carbs:'carbohydrates',fat:'fat',fiber:'fibre'}[k]));
+  form.elements.name.value=[p.product_name,p.brands].filter(Boolean).join(' · ')||('Barcode '+code);
+  form.elements.amount.value=100;form.elements.unit.value='g';
+  for(const [key,value] of Object.entries(values))form.elements[key].value=value===null?'':(key==='calories'?Math.round(value*10)/10:Math.round(value*10)/10);
+  openDialog('#foodDialog');
+  notify(missing.length?'Database entry is incomplete. Missing: '+missing.join(', ')+'. Check the package and fill these fields. All imported values shown are per 100 g.':'Database values imported per 100 g. Compare every value with the package label before saving.');
+ }catch(err){notify(err.message)}
+ finally{$('#lookupBtn').disabled=false;$('#lookupBtn').textContent='Look up'}
+}
 $('#lookupBtn').onclick=()=>lookup($('#barcodeInput').value);$('#barcodeInput').addEventListener('keydown',e=>{if(e.key==='Enter')lookup(e.currentTarget.value)});
 function stopCamera(){scanLoop=false;cameraStream?.getTracks().forEach(t=>t.stop());cameraStream=null;$('#scannerVideo').srcObject=null}
 $('#cameraBtn').onclick=async()=>{openDialog('#scanDialog');const help=$('#scanHelp');if(!('BarcodeDetector'in window)){help.textContent='This browser does not support built-in barcode detection. Type the barcode digits in the lookup field instead.';return}try{cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});const video=$('#scannerVideo');video.srcObject=cameraStream;await video.play();const detector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e']});scanLoop=true;help.textContent='Point the camera at the barcode.';const tick=async()=>{if(!scanLoop)return;try{const found=await detector.detect(video);if(found.length){const code=found[0].rawValue;stopCamera();$('#scanDialog').close();$('#barcodeInput').value=code;lookup(code);return}}catch{}requestAnimationFrame(tick)};tick()}catch(err){help.textContent='Camera access failed: '+err.message+'. You can enter the barcode digits manually.'}};$('#scanDialog').addEventListener('close',stopCamera);
