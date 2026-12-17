@@ -38,6 +38,14 @@ $('#workoutForm').addEventListener('submit',e=>{e.preventDefault();const w=Objec
 $('#weightForm').addEventListener('submit',e=>{e.preventDefault();const weight=num($('#weightInput').value);if(weight<=0)return;data.weighIns.push({id:id(),date:today(),weight});data.profile.currentWeight=weight;$('#weightInput').value='';save();notify('Weigh-in saved.')});$('#waistForm').addEventListener('submit',e=>{e.preventDefault();const waist=num($('#waistInput').value);if(waist<=0)return;data.measurements.push({id:id(),date:today(),waist});$('#waistInput').value='';save();notify('Waist measurement saved.')});
 function populateGoals(){const f=$('#goalForm');for(const [k,v] of Object.entries({...data.profile,...data.settings})){if(f.elements[k])f.elements[k].value=v}}
 populateGoals();$('#goalForm').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.currentTarget);for(const k of ['currentWeight','targetWeight','bodyFat','targetBodyFat'])data.profile[k]=num(f.get(k));data.profile.targetDate=f.get('targetDate');data.profile.goal=f.get('goal');for(const k of ['calorieTarget','maintenance','proteinTarget','carbTarget','fatTarget'])data.settings[k]=num(f.get(k));save();notify('Goals and nutrition targets updated.')});
+let scanBase=null;
+// Reads a label serving like "2 tbsp (32 g)" into grams per serving and per unit.
+function parseServing(txt){const out={grams:null,unitGrams:{}};if(!txt)return out;const t=String(txt).toLowerCase();const g=t.match(/(\d+(?:[.,]\d+)?)\s*(g|gram|grams|ml)\b/);if(!g)return out;out.grams=Number(g[1].replace(',','.'));out.unitGrams.serving=out.grams;const u=t.match(/(\d+(?:[.,]\d+)?|\d+\s*\/\s*\d+)\s*(tbsp|tablespoons?|tsp|teaspoons?|cups?|pieces?)\b/);if(u){let q=u[1].includes('/')?u[1].split('/').reduce((a,b)=>Number(a)/Number(b)):Number(String(u[1]).replace(',','.'));const name=u[2].startsWith('tablespoon')?'tbsp':u[2].startsWith('teaspoon')?'tsp':u[2].replace(/s$/,'');if(q>0)out.unitGrams[name]=Math.round(out.grams/q*10)/10;if(name==='tbsp'&&!out.unitGrams.tsp)out.unitGrams.tsp=Math.round(out.grams/q/3*10)/10;if(name==='tsp'&&!out.unitGrams.tbsp)out.unitGrams.tbsp=Math.round(out.grams/q*3*10)/10;}return out}
+// Turns the scanned per-100 g values into totals for the quantity currently entered.
+function rescaleScan(){if(!scanBase)return;const form=$('#foodForm'),E=form.elements,unit=E.unit.value,amount=num(E.amount.value);if(document.activeElement!==E.gramsPerUnit&&scanBase.unitGrams[unit])E.gramsPerUnit.value=scanBase.unitGrams[unit];let grams=unit==='g'||unit==='ml'?amount:unit==='oz'?amount*28.349523125:num(E.gramsPerUnit.value)>0?amount*num(E.gramsPerUnit.value):null;E.nutritionBasis.value='forAmount';const hint=$('#scanHint');if(grams===null){for(const k of ['calories','protein','carbs','fat','fiber'])E[k].value='';if(hint)hint.textContent='Enter the weight in grams of 1 '+unit+' of this food (check the label serving size), and the numbers will fill in.';return}for(const [k,v] of Object.entries(scanBase.per100))E[k].value=v===null?'':Math.round(v*grams/100*10)/10;if(hint)hint.textContent='Showing nutrition for '+amount+' '+unit+' ('+Math.round(grams*10)/10+' g).'}
+['amount','unit','gramsPerUnit'].forEach(n=>{const f=$('#foodForm');f.elements[n].addEventListener('input',rescaleScan);f.elements[n].addEventListener('change',rescaleScan)});
+['calories','protein','carbs','fat','fiber','nutritionBasis'].forEach(n=>$('#foodForm').elements[n].addEventListener('input',()=>{scanBase=null;const h=$('#scanHint');if(h)h.textContent=''}));
+$('#foodDialog').addEventListener('close',()=>{scanBase=null;const h=$('#scanHint');if(h)h.textContent=''});
 async function lookup(code){
  code=String(code||'').trim();
  if(!code){notify('Enter a barcode number first.');return}
@@ -60,10 +68,13 @@ async function lookup(code){
   };
   const missing=Object.entries(values).filter(([,v])=>v===null).map(([k])=>({calories:'calories',protein:'protein',carbs:'carbohydrates',fat:'fat',fiber:'fibre'}[k]));
   form.elements.name.value=[p.product_name,p.brands].filter(Boolean).join(' · ')||('Barcode '+code);
-  form.elements.amount.value=100;form.elements.unit.value='g';form.elements.nutritionBasis.value='per100g';form.elements.gramsPerUnit.value='';
-  for(const [key,value] of Object.entries(values))form.elements[key].value=value===null?'':(key==='calories'?Math.round(value*10)/10:Math.round(value*10)/10);
+  const serving=parseServing(p.serving_size);
+  scanBase={per100:values,unitGrams:serving.unitGrams};
+  if(serving.grams){form.elements.amount.value=1;form.elements.unit.value='serving';form.elements.gramsPerUnit.value=serving.grams;}
+  else{form.elements.amount.value=100;form.elements.unit.value='g';form.elements.gramsPerUnit.value='';}
+  rescaleScan();
   openDialog('#foodDialog');
-  notify(missing.length?'Database entry is incomplete. Missing: '+missing.join(', ')+'. Check the package and fill these fields. All imported values shown are per 100 g.':'Database values imported per 100 g. Compare every value with the package label before saving.');
+  notify(missing.length?'Database entry is incomplete. Missing: '+missing.join(', ')+'. Check the package and fill these fields.':'Nutrition now matches the quantity shown. Change the quantity or unit and the numbers update. Check them against the package label.');
  }catch(err){notify(err.message)}
  finally{$('#lookupBtn').disabled=false;$('#lookupBtn').textContent='Look up'}
 }
